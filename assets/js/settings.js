@@ -24,6 +24,7 @@ import {
 } from './finance.js';
 import { renderAIIgnoreList } from './ai.js';
 import { renderSmartPricingPanel } from './smart-pricing.js';
+import { clearMaxAIConnection, initMaxAIConnection } from './max-ai-connection.js';
 
 function renderConnectionSummary() {
   const wrap = document.getElementById('integrations-conn-list');
@@ -684,6 +685,7 @@ function refreshConnectionSummarySoon() {
 // navigation within that section: main menu → category → panel → back.
 
 function _resetSettingsToMenu() {
+  clearMaxAIConnection();
   // Show main menu, hide all cats and panels
   const sm = document.getElementById('settings-menu');
   if (sm) {
@@ -708,6 +710,7 @@ function _ensureSettingsVisible() {
 }
 
 function openSettingsCat(cat, returnSection) {
+  clearMaxAIConnection();
   _ensureSettingsVisible();
   const sm = document.getElementById('settings-menu');
   if (sm && window.innerWidth < 1024) sm.style.display = 'none';
@@ -727,6 +730,7 @@ function openSettingsCat(cat, returnSection) {
 }
 
 function openSettingsPanel(panelId, returnSection) {
+  clearMaxAIConnection();
   _ensureSettingsVisible();
   // track which cat we came from
   const activeCat = document.querySelector('[id^="settings-cat-"]:not([style*="display: none"]):not([style*="display:none"])');
@@ -812,6 +816,7 @@ function openSettingsPanel(panelId, returnSection) {
     populateCalendarFeedPanel();
   }
   if (panelId === 'integrations') {
+    initMaxAIConnection();
     renderConnectionSummary();
   }
   if (panelId === 'ical-feeds') {
@@ -829,6 +834,7 @@ function openSettingsPanel(panelId, returnSection) {
   }
 }
 function closeSettingsPanel() {
+  clearMaxAIConnection();
   const panel = document.querySelector('[id^="settings-panel-"]:not([style*="display: none"]):not([style*="display:none"])');
   const returnCat     = panel?.dataset.prevCat;
   const returnPanel   = panel?.dataset.prevPanel;

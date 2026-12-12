@@ -15,6 +15,7 @@ import {
 } from './render-onboarding.js';
 import './render-cleaner.js';
 import { cleanerSignOut } from './render-cleaner.js';
+import { clearMaxAIConnection } from './max-ai-connection.js';
 import {
   getAllProperties,
   getActivePropertyId,
@@ -485,6 +486,7 @@ function showSection(name) {
   if (name === 'dashboard') name = 'today';
   if (name === 'revenue' || name === 'management') name = 'finance';
   const prevSection = currentSection;
+  if (name !== 'settings') clearMaxAIConnection();
   currentSection = name;
   if (prevSection === 'finance' && name !== 'finance' && name !== 'settings') {
     resetFinanceSubViewToHub();

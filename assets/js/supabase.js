@@ -1,3 +1,4 @@
+import { clearMaxAIConnection } from './max-ai-connection.js';
 import {
   getAllProperties,
   getActivePropertyId,
@@ -37,6 +38,7 @@ function isRecoverableSessionError(error) {
 }
 
 export function handleAuthFailure() {
+  clearMaxAIConnection();
   console.warn('[StayOps] Auth failure — clearing stale session, showing login');
 
   const keysToRemove = [];
@@ -70,6 +72,7 @@ export function handleAuthFailure() {
       handleAuthFailure();
     }
     if (event === 'SIGNED_OUT') {
+      clearMaxAIConnection();
       if (typeof showLoginScreen === 'function') showLoginScreen();
     }
   });
@@ -113,6 +116,7 @@ async function supabaseSignUp(email, password) {
 }
 
 async function supabaseSignOut() {
+  clearMaxAIConnection();
   if (!window._sb) return;
   await window._sb.auth.signOut();
   window._supabaseUser = null;
