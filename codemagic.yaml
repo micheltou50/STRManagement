@@ -101,7 +101,7 @@ workflows:
       events:
         - push
       branch_patterns:
-        - pattern: test/ios27-scene-verification
+        - pattern: qa-ios27-scene-verification
           include: true
     environment:
       node: latest
@@ -110,7 +110,7 @@ workflows:
       - name: Prepare iPhone simulator and bundled assets
         script: |
           set -euo pipefail
-          test "$CM_BRANCH" = test/ios27-scene-verification
+          test "$CM_BRANCH" = qa-ios27-scene-verification
           npm ci --no-audit --no-fund
           node scripts/build-www.mjs
           ./node_modules/.bin/cap sync ios
