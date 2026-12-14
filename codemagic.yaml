@@ -92,3 +92,75 @@ workflows:
         # beta_groups) only if you later want EXTERNAL testers, which requires
         # filling in Beta App Review info in App Store Connect.
         submit_to_testflight: false
+
+  verify-ios-launch:
+    name: Verify StayOps iOS 27 cold launch
+    instance_type: mac_mini_m2
+    max_build_duration: 22
+    triggering:
+      events:
+        - push
+      branch_patterns:
+        - pattern: test/ios27-scene-verification
+          include: true
+    environment:
+      node: latest
+      xcode: "27.2"
+    scripts:
+      - name: Prepare iPhone simulator and bundled assets
+        script: |
+          set -euo pipefail
+          test "$CM_BRANCH" = test/ios27-scene-verification
+          npm ci --no-audit --no-fund
+          node scripts/build-www.mjs
+          ./node_modules/.bin/cap sync ios
+          git diff --exit-code -- ios/App/App/Info.plist ios/App/App/AppDelegate.swift ios/App/CapApp-SPM/Package.swift
+          xcrun simctl list devices available --json > /tmp/devices.json
+          device=$(python3 - <<'PY'
+          import json
+          devices = json.load(open('/tmp/devices.json'))['devices']
+          print(next(d['udid'] for os in sorted(devices, reverse=True) if '.iOS-27-' in os for d in devices[os] if 'iPhone' in d['name']))
+          PY
+          )
+          echo "SIM_ID=$device" >> "$CM_ENV"
+          xcrun simctl bootstatus "$device" -b
+      - name: Compile and install the release configuration without signing
+        script: |
+          set -euo pipefail
+          xcodebuild -quiet -project ios/App/App.xcodeproj -scheme App -configuration Release \
+            -sdk iphonesimulator -destination "platform=iOS Simulator,id=$SIM_ID" \
+            -derivedDataPath /tmp/LaunchVerification CODE_SIGNING_ALLOWED=NO build
+          bundle=/tmp/LaunchVerification/Build/Products/Release-iphonesimulator/App.app
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$bundle/Info.plist")" = "com.mtmanagement.stayops"
+          test -f "$bundle/public/index.html"
+          xcrun simctl install "$SIM_ID" "$bundle"
+      - name: Confirm the native process stays alive on two cold launches
+        script: |
+          set -euo pipefail
+          for attempt in 1 2; do
+            result=$(xcrun simctl launch --terminate-running-process "$SIM_ID" com.mtmanagement.stayops)
+            pid=$(echo "$result" | awk '{print $NF}')
+            [[ "$pid" =~ ^[0-9]+$ ]]
+            sleep 15
+            kill -0 "$pid"
+            xcrun simctl io "$SIM_ID" screenshot "/tmp/screen-$attempt.png"
+          done
+      - name: Verify the welcome screen rendered on both launches
+        script: |
+          set -euo pipefail
+          cat >/tmp/check.swift <<'SWIFT'
+          import Foundation
+          import Vision
+          for i in 1...2 {
+              let input = URL(fileURLWithPath: "/tmp/screen-\(i).png")
+              let request = VNRecognizeTextRequest()
+              try VNImageRequestHandler(url: input, options: [:]).perform([request])
+              let lines = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string.lowercased() }
+              let expected = ["get started", "already have an account"]
+              guard expected.contains(where: { lines.joined(separator: " ").contains($0) }) else {
+                  print("Welcome screen missing on attempt \(i)")
+                  exit(1)
+              }
+          }
+          SWIFT
+          swift /tmp/check.swift
