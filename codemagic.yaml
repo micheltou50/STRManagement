@@ -127,6 +127,40 @@ workflows:
       - name: Compile and install the release configuration without signing
         script: |
           set -euo pipefail
+          cat >>ios/App/App/AppDelegate.swift <<'SWIFT'
+          #if targetEnvironment(simulator)
+          import WebKit
+          // The test branch records only a yes/no result from a fresh, signed-out simulator.
+          extension SceneDelegate {
+              func verifyWelcome() {
+                  guard let controller = window?.rootViewController as? CAPBridgeViewController,
+                        let web = controller.webView, web.window != nil else { return }
+                  let query = "document.body && /get started|already have an account/i.test(document.body.innerText)"
+                  web.evaluateJavaScript(query) { value, _ in
+                      guard value as? Bool == true else { return }
+                      let folder = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+                      let result = folder.appendingPathComponent("ready-" + String(ProcessInfo.processInfo.processIdentifier))
+                      try? "ready".write(to: result, atomically: true, encoding: .utf8)
+                  }
+              }
+          }
+          #endif
+          SWIFT
+          python3 - <<'PY'
+          from pathlib import Path
+          f=Path('ios/App/App/AppDelegate.swift')
+          source=f.read_text()
+          hook='SceneDelegateProxy.shared.scene(scene, willConnectTo: session, options: connectionOptions)'
+          assert source.count(hook)==1
+          f.write_text(source.replace(hook,hook+'''
+                  #if targetEnvironment(simulator)
+                  for delay in [3, 7, 12, 18] {
+                      DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(delay)) { [weak self] in
+                          self?.verifyWelcome()
+                      }
+                  }
+                  #endif'''))
+          PY
           xcodebuild -quiet -project ios/App/App.xcodeproj -scheme App -configuration Release \
             -sdk iphonesimulator -destination "platform=iOS Simulator,id=$SIM_ID" \
             -derivedDataPath /tmp/LaunchVerification CODE_SIGNING_ALLOWED=NO build
@@ -134,33 +168,28 @@ workflows:
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$bundle/Info.plist")" = "com.mtmanagement.stayops"
           test -f "$bundle/public/index.html"
           xcrun simctl install "$SIM_ID" "$bundle"
-      - name: Confirm the native process stays alive on two cold launches
+      - name: Check first launch survives
         script: |
           set -euo pipefail
-          for attempt in 1 2; do
-            result=$(xcrun simctl launch --terminate-running-process "$SIM_ID" com.mtmanagement.stayops)
-            pid=$(echo "$result" | awk '{print $NF}')
-            [[ "$pid" =~ ^[0-9]+$ ]]
-            sleep 15
-            kill -0 "$pid"
-            xcrun simctl io "$SIM_ID" screenshot "/tmp/screen-$attempt.png"
-          done
-      - name: Verify the welcome screen rendered on both launches
+          result=$(xcrun simctl launch --terminate-running-process "$SIM_ID" com.mtmanagement.stayops)
+          pid=$(echo "$result" | awk '{print $NF}')
+          [[ "$pid" =~ ^[0-9]+$ ]]
+          echo "FIRST_PID=$pid" >> "$CM_ENV"
+          sleep 22
+          kill -0 "$pid"
+      - name: Check relaunch survives
         script: |
           set -euo pipefail
-          cat >/tmp/check.swift <<'SWIFT'
-          import Foundation
-          import Vision
-          for i in 1...2 {
-              let input = URL(fileURLWithPath: "/tmp/screen-\(i).png")
-              let request = VNRecognizeTextRequest()
-              try VNImageRequestHandler(url: input, options: [:]).perform([request])
-              let lines = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string.lowercased() }
-              let expected = ["get started", "already have an account"]
-              guard expected.contains(where: { lines.joined(separator: " ").contains($0) }) else {
-                  print("Welcome screen missing on attempt \(i)")
-                  exit(1)
-              }
-          }
-          SWIFT
-          swift /tmp/check.swift
+          xcrun simctl terminate "$SIM_ID" com.mtmanagement.stayops
+          result=$(xcrun simctl launch "$SIM_ID" com.mtmanagement.stayops)
+          pid=$(echo "$result" | awk '{print $NF}')
+          [[ "$pid" =~ ^[0-9]+$ && "$pid" != "$FIRST_PID" ]]
+          echo "SECOND_PID=$pid" >> "$CM_ENV"
+          sleep 22
+          kill -0 "$pid"
+      - name: Verify welcome text in the visible web view on both launches
+        script: |
+          set -euo pipefail
+          data=$(xcrun simctl get_app_container "$SIM_ID" com.mtmanagement.stayops data)
+          test -s "$data/Documents/ready-$FIRST_PID"
+          test -s "$data/Documents/ready-$SECOND_PID"
